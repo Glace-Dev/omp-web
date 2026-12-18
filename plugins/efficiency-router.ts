@@ -50,19 +50,23 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
   let abortedThisMessage = false;
   let thinkingTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const clearThinkingTimer = () => {
+    if (thinkingTimer) clearTimeout(thinkingTimer);
+    thinkingTimer = undefined;
+  };
+
   const resetThinking = () => {
     thinkingChars = 0;
     thinkingBuffer = "";
     abortedThisMessage = false;
-    if (thinkingTimer) clearTimeout(thinkingTimer);
-    thinkingTimer = undefined;
+    clearThinkingTimer();
   };
 
   const stopFastTurn = (reason: string, ctx: Parameters<Parameters<ExtensionAPI["on"]>[1]>[1]) => {
     if (abortedThisMessage) return;
     abortedThisMessage = true;
-    if (thinkingTimer) clearTimeout(thinkingTimer);
-    thinkingTimer = undefined;
+    clearThinkingTimer();
+    ctx.ui.setStatus("effort-watchdog", reason);
     ctx.ui.notify(reason, "warning");
     ctx.abort();
   };
@@ -102,7 +106,8 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
     },
   });
 
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", (event, ctx) => {
+    ctx.ui.setStatus("effort-watchdog", undefined);
     currentPrompt = event.prompt;
     setupAllowed = /(?:install dependencies|set up (?:the )?(?:test|testing) environment|搭建.{0,8}(?:测试|环境)|安装依赖)/i.test(event.prompt);
     searchCalls = 0;
@@ -132,8 +137,7 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", (event, ctx) => {
-    if (thinkingTimer) clearTimeout(thinkingTimer);
-    thinkingTimer = undefined;
+    clearThinkingTimer();
 
     const signature = `${event.toolName}:${JSON.stringify(event.input)}`;
     let blockReason: string | undefined;
@@ -151,14 +155,18 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
     }
 
     if (!blockReason && event.toolName === "bash" && !setupAllowed && SETUP_COMMAND.test(String(event.input.command ?? ""))) {
-      blockReason = "Fast mode blocks environment setup unless the user requested it. Ask the user or run /effort continue to retry without the limit.";
+      blockReason = "Environment setup is blocked unless the user requested it. Explain what is missing and ask before installing dependencies or creating a test environment.";
     }
 
     if (blockReason) {
-      deniedCalls += 1;
-      if (deniedCalls >= 2) {
-        ctx.ui.notify("Fast mode blocked two tool calls in a row and stopped this response. Use /effort continue to retry without fast-mode limits.", "warning");
-        ctx.abort();
+      if (fastTurn) {
+        deniedCalls += 1;
+        if (deniedCalls >= 2) {
+          const reason = "Fast mode blocked two tool calls in a row and stopped this response. Use /effort continue to retry without fast-mode limits.";
+          ctx.ui.setStatus("effort-watchdog", reason);
+          ctx.ui.notify(reason, "warning");
+          ctx.abort();
+        }
       }
       return { block: true, reason: blockReason };
     }
@@ -182,39 +190,34 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
   });
 
   pi.on("message_update", (event, ctx) => {
-    if (abortedThisMessage || event.message.role !== "assistant") return;
+    if (!fastTurn || abortedThisMessage || event.message.role !== "assistant") return;
     const update = event.assistantMessageEvent;
+    if (update.type === "thinking_end" || update.type === "text_start" || update.type === "toolcall_start") {
+      clearThinkingTimer();
+      return;
+    }
     if (update.type !== "thinking_delta") return;
 
     thinkingChars += update.delta.length;
     thinkingBuffer = (thinkingBuffer + update.delta).slice(-4_000);
     const reversalCount = [...thinkingBuffer.matchAll(REVERSAL)].length;
-    const reversalLimit = fastTurn ? 3 : 6;
-    if (reversalCount >= reversalLimit) {
+    if (reversalCount >= 3) {
       stopFastTurn("Fast mode stopped a repeated self-reconsideration loop. Use /effort continue to retry this request without fast-mode limits.", ctx);
       return;
     }
-    const thinkingLimit = fastTurn ? FAST_THINKING_CHAR_LIMIT : 12_000;
-    if (thinkingChars >= thinkingLimit) {
-      stopFastTurn(`${fastTurn ? "Fast" : "Standard"} mode stopped this response after ${thinkingLimit} thinking characters. Use /effort continue to retry without the current limit.`, ctx);
+    if (thinkingChars >= FAST_THINKING_CHAR_LIMIT) {
+      stopFastTurn(`Fast mode stopped this response after ${FAST_THINKING_CHAR_LIMIT} thinking characters. Use /effort continue to retry this request without fast-mode limits.`, ctx);
       return;
     }
     if (!thinkingTimer) {
-      const timeLimitMs = fastTurn ? FAST_TIME_LIMIT_MS : 8 * 60_000;
       thinkingTimer = setTimeout(() => {
-        stopFastTurn(`Stopped a single response after ${Math.round(timeLimitMs / 60_000)} minutes of continuous visible thinking. Use /effort continue to retry without the current limit.`, ctx);
-      }, timeLimitMs);
+        stopFastTurn(`Fast mode stopped thinking after ${Math.round(FAST_TIME_LIMIT_MS / 1000)} seconds. Use /effort continue to retry this request without fast-mode limits.`, ctx);
+      }, FAST_TIME_LIMIT_MS);
     }
-  });
-
-  pi.on("tool_call", () => {
-    if (thinkingTimer) clearTimeout(thinkingTimer);
-    thinkingTimer = undefined;
   });
 
   pi.on("message_end", (event) => {
     if (event.message.role !== "assistant") return;
-    if (thinkingTimer) clearTimeout(thinkingTimer);
-    thinkingTimer = undefined;
+    clearThinkingTimer();
   });
 }
