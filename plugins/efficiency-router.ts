@@ -3,7 +3,6 @@ import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 
 type EffortMode = "auto" | "fast" | "deep";
 
-export const FAST_THINKING_CHAR_LIMIT = 2_500;
 export const FAST_SEARCH_LIMIT = 3;
 const FAST_TIME_LIMIT_MS = 120_000;
 const SIMPLE_QUESTION = /(?:\?|？|吗[？?]?$|是否|是不是|能否|可以吗|在哪|哪里|是什么|怎么用|确认一下|简单看下)/i;
@@ -12,6 +11,7 @@ const SETUP_COMMAND = /(?:^|[;&|\s])(?:bun\s+install|npm\s+install|pnpm\s+instal
 const SEARCH_COMMAND = /(?:^|[;&|\s])(?:rg|grep|find)(?:\s|$)/i;
 const REVERSAL = /(?:\bactually\s*,?\s*wait\b|\blet me reconsider\b|\bhmm\s*,?\s*(?:wait|one more consideration)\b|\breconsider(?:ing)?\b|等等(?:，|,)?(?:不对|再想)|重新(?:考虑|检查)|再想一下|实际上)/gi;
 const WORK_RULES = `Follow the user's requested scope and acceptance criteria. Keep code comments short and explain only non-obvious intent. Ask before acting when an unresolved business choice changes the implementation. State verified facts separately from assumptions; do not present guesses as facts. Do not restart a settled decision without new evidence. Do not expand into adjacent risks, install dependencies, or build a test environment unless the user or host requires it. For long tasks, continue with evidence and checkpoints; do not impose arbitrary search limits. Stop once acceptance criteria and mandatory checks are satisfied.`;
+const LOOP_QUESTION = `Stop the current investigation now. Do not call another tool. Write a concise response with four sections: (1) verified facts with their evidence; (2) the unresolved contradiction or decision; (3) why the reasoning is looping or what new evidence is missing; (4) one specific question for the user. Do not present a hypothesis as a verified fact. After asking the question, end the response and wait for the user's answer.`;
 
 export function isFastQuestion(prompt: string): boolean {
   const text = prompt.trim();
@@ -47,7 +47,7 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
   let thinkingChars = 0;
   const seenToolCalls = new Set<string>();
   let thinkingBuffer = "";
-  let abortedThisMessage = false;
+  let loopNudgeSent = false;
   let thinkingTimer: ReturnType<typeof setTimeout> | undefined;
 
   const clearThinkingTimer = () => {
@@ -58,17 +58,24 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
   const resetThinking = () => {
     thinkingChars = 0;
     thinkingBuffer = "";
-    abortedThisMessage = false;
+    loopNudgeSent = false;
     clearThinkingTimer();
   };
 
-  const stopFastTurn = (reason: string, ctx: Parameters<Parameters<ExtensionAPI["on"]>[1]>[1]) => {
-    if (abortedThisMessage) return;
-    abortedThisMessage = true;
+  const requestSummaryAndQuestion = (reason: string, ctx: Parameters<Parameters<ExtensionAPI["on"]>[1]>[1]) => {
+    if (loopNudgeSent) return;
+    loopNudgeSent = true;
     clearThinkingTimer();
-    ctx.ui.setStatus("effort-watchdog", reason);
-    ctx.ui.notify(reason, "warning");
-    ctx.abort();
+    ctx.ui.setStatus("effort-watchdog", `循环提示：${reason}`);
+    pi.sendMessage(
+      {
+        customType: "effort-loop-guard",
+        content: LOOP_QUESTION,
+        display: false,
+        attribution: "agent",
+      },
+      { deliverAs: "steer" },
+    );
   };
 
   pi.registerCommand("effort", {
@@ -126,7 +133,7 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
       fastTurn = false;
       pi.setThinkingLevel(ThinkingLevel.High);
     } else if (isFastQuestion(event.prompt)) {
-      fastTurn = true;
+      fastTurn = false;
       pi.setThinkingLevel(ThinkingLevel.Low);
     } else {
       fastTurn = false;
@@ -161,12 +168,7 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
     if (blockReason) {
       if (fastTurn) {
         deniedCalls += 1;
-        if (deniedCalls >= 2) {
-          const reason = "Fast mode blocked two tool calls in a row and stopped this response. Use /effort continue to retry without fast-mode limits.";
-          ctx.ui.setStatus("effort-watchdog", reason);
-          ctx.ui.notify(reason, "warning");
-          ctx.abort();
-        }
+        if (deniedCalls >= 2) requestSummaryAndQuestion(blockReason, ctx);
       }
       return { block: true, reason: blockReason };
     }
@@ -190,7 +192,7 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
   });
 
   pi.on("message_update", (event, ctx) => {
-    if (!fastTurn || abortedThisMessage || event.message.role !== "assistant") return;
+    if (!fastTurn || loopNudgeSent || event.message.role !== "assistant") return;
     const update = event.assistantMessageEvent;
     if (update.type === "thinking_end" || update.type === "text_start" || update.type === "toolcall_start") {
       clearThinkingTimer();
@@ -202,16 +204,12 @@ export default function efficiencyRouter(pi: ExtensionAPI): void {
     thinkingBuffer = (thinkingBuffer + update.delta).slice(-4_000);
     const reversalCount = [...thinkingBuffer.matchAll(REVERSAL)].length;
     if (reversalCount >= 3) {
-      stopFastTurn("Fast mode stopped a repeated self-reconsideration loop. Use /effort continue to retry this request without fast-mode limits.", ctx);
-      return;
-    }
-    if (thinkingChars >= FAST_THINKING_CHAR_LIMIT) {
-      stopFastTurn(`Fast mode stopped this response after ${FAST_THINKING_CHAR_LIMIT} thinking characters. Use /effort continue to retry this request without fast-mode limits.`, ctx);
+      requestSummaryAndQuestion("repeated self-reconsideration without new evidence", ctx);
       return;
     }
     if (!thinkingTimer) {
       thinkingTimer = setTimeout(() => {
-        stopFastTurn(`Fast mode stopped thinking after ${Math.round(FAST_TIME_LIMIT_MS / 1000)} seconds. Use /effort continue to retry this request without fast-mode limits.`, ctx);
+        requestSummaryAndQuestion("visible thinking exceeded 120 seconds without a conclusion", ctx);
       }, FAST_TIME_LIMIT_MS);
     }
   });
