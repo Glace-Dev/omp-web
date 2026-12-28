@@ -1,6 +1,6 @@
 {
   "name": "@glace_dev/omp-web",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "custom web ui for omp (oh-my-pi) coding agent",
   "homepage": "https://github.com/Glace-Dev/omp-web#readme",
   "repository": {
