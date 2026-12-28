@@ -401,12 +401,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [modelFilter, setModelFilter] = useState("");
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
-  const [efficiencyMode, setEfficiencyMode] = useState(false);
-  const previousThinkingLevelRef = useRef<typeof thinkingLevel>(undefined);
-  const efficiencyScopeRef = useRef({
-    draftKey,
-    modelKey: `${model?.provider ?? ""}/${model?.modelId ?? ""}`,
-  });
   const [controlsMenuOpen, setControlsMenuOpen] = useState(false);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
@@ -1302,53 +1296,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const compactResultText = compactResult
     ? `${compactResult.reason && compactResult.reason !== "manual" ? `${compactResult.reason[0].toUpperCase()}${compactResult.reason.slice(1)} ` : t("chat.compacted")} ${formatTokenCount(compactResult.tokensBefore)} -> ${formatTokenCount(compactResult.estimatedTokensAfter)} tokens (${t("chat.tokensSaved", { saved: formatTokenCount(compactSavedTokens) })})`
     : null;
-  const efficiencyModelKey = `${model?.provider ?? ""}/${model?.modelId ?? ""}`;
-  useEffect(() => {
-    const previousScope = efficiencyScopeRef.current;
-    const draftBecameSession = Boolean(
-      previousScope.draftKey?.startsWith("new:")
-      && draftKey
-      && !draftKey.startsWith("new:")
-      && previousScope.draftKey.slice(4) === cwd,
-    );
-    const sessionChanged = previousScope.draftKey !== draftKey && !draftBecameSession;
-    const modelChanged = previousScope.modelKey !== efficiencyModelKey;
-    efficiencyScopeRef.current = { draftKey, modelKey: efficiencyModelKey };
-    if (!sessionChanged && !modelChanged) return;
-    previousThinkingLevelRef.current = undefined;
-    setEfficiencyMode(false);
-  }, [draftKey, cwd, efficiencyModelKey]);
-
-  const setManualThinkingLevel = (level: NonNullable<typeof thinkingLevel>) => {
-    previousThinkingLevelRef.current = undefined;
-    setEfficiencyMode(false);
-    onThinkingLevelChange?.(level);
-  };
-
-  const toggleEfficiencyMode = () => {
-    if (efficiencyMode) {
-      const previousLevel = previousThinkingLevelRef.current;
-      previousThinkingLevelRef.current = undefined;
-      setEfficiencyMode(false);
-      if (previousLevel) onThinkingLevelChange?.(previousLevel);
-      return;
-    }
-
-    previousThinkingLevelRef.current = thinkingLevel ?? "auto";
-    const supportedLevels = availableThinkingLevels
-      ? new Set(availableThinkingLevels)
-      : null;
-    const targetLevel = ["medium", "low", "minimal", "off", "high"].find(
-      (level) => !supportedLevels || supportedLevels.has(level),
-    ) as NonNullable<typeof thinkingLevel> | undefined;
-    if (!targetLevel) {
-      previousThinkingLevelRef.current = undefined;
-      return;
-    }
-    setEfficiencyMode(true);
-    onThinkingLevelChange?.(targetLevel);
-  };
-
   const thinkingDisplayLabel = (() => {
     const lvl = thinkingLevel ?? "auto";
     if (lvl === "auto") {
@@ -2484,35 +2431,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
                     overflow: "hidden", minWidth: 180,
                   }}>
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={efficiencyMode}
-                      title={t("chat.efficiencyModeDescription")}
-                      onClick={toggleEfficiencyMode}
-                      style={{
-                        display: "flex", alignItems: "flex-start", gap: 8,
-                        width: 260, maxWidth: "min(260px, calc(100vw - 32px))", padding: "9px 12px",
-                        background: efficiencyMode ? "var(--bg-selected)" : "none",
-                        border: "none", borderBottom: "1px solid var(--border)",
-                        color: "var(--text)", cursor: "pointer", textAlign: "left",
-                      }}
-                    >
-                      <span style={{
-                        width: 12, height: 12, flexShrink: 0, marginTop: 2,
-                        border: `1px solid ${efficiencyMode ? "var(--accent)" : "var(--text-dim)"}`,
-                        borderRadius: 3, background: efficiencyMode ? "var(--accent)" : "transparent",
-                        display: "grid", placeItems: "center",
-                      }}>
-                        {efficiencyMode && <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="var(--bg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>}
-                      </span>
-                      <span style={{ display: "grid", gap: 2 }}>
-                        <span style={{ fontSize: 12, fontWeight: 600 }}>{t("chat.efficiencyMode")}</span>
-                        <span style={{ fontSize: 10, lineHeight: 1.35, color: "var(--text-dim)", whiteSpace: "normal" }}>
-                          {t("chat.efficiencyModeDescription")}
-                        </span>
-                      </span>
-                    </button>
                     {THINKING_LEVELS.filter((lvl) => {
                       if (!availableThinkingLevels) return true;
                       if (lvl === "auto") return true;
@@ -2526,7 +2444,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       return (
                         <button
                           key={lvl}
-                          onClick={() => { setThinkingDropdownOpen(false); setManualThinkingLevel(lvl); }}
+                          onClick={() => { setThinkingDropdownOpen(false); onThinkingLevelChange(lvl); }}
                           style={{
                             display: "flex", alignItems: "center", gap: 8,
                             width: "100%", padding: "7px 12px",

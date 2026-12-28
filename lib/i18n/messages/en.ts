@@ -298,8 +298,6 @@ export const enLocale: LocalePlugin = {
     "chat.builtInTools": "Core: {tools} · other registered tools stay enabled",
     "chat.allBuiltInTools": "Core: {tools} · other registered tools stay enabled",
     "chat.changeReasoning": "Change reasoning level: {level}",
-    "chat.efficiencyMode": "Efficiency mode",
-    "chat.efficiencyModeDescription": "Uses medium reasoning or the nearest supported level; turning it off restores your previous level.",
     "chat.changeReasoningLabel": "Change reasoning level",
     "chat.changeToolPreset": "Change tool preset",
     "chat.stopCompaction": "Stop compaction",

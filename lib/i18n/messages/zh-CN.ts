@@ -298,8 +298,6 @@ export const zhCNLocale: LocalePlugin = {
     "chat.builtInTools": "核心：{tools} · 其他已注册工具仍保持启用",
     "chat.allBuiltInTools": "核心：{tools} · 其他已注册工具仍保持启用",
     "chat.changeReasoning": "更改推理级别：{level}",
-    "chat.efficiencyMode": "效率模式",
-    "chat.efficiencyModeDescription": "使用中等或最接近的受支持推理等级；关闭后恢复原等级。",
     "chat.changeReasoningLabel": "更改推理级别",
     "chat.changeToolPreset": "更改工具预设",
     "chat.stopCompaction": "停止压缩",
